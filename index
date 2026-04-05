@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sahara Finanzas MVP</title>
+  <style>
+    :root {
+      --primary: #2196F3;
+      --success: #4CAF50;
+      --danger: #f44336;
+      --bg: #f5f5f5;
+      --card: #ffffff;
+      --text: #333;
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .container { max-width: 600px; margin: 0 auto; }
+    .card {
+      background: var(--card);
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0 0 16px; font-size: 1.5rem; }
+    h2 { margin: 0 0 12px; font-size: 1.1rem; }
+    .hidden { display: none; }
+
+    input, select, button {
+      width: 100%;
+      padding: 10px;
+      margin: 8px 0;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      box-sizing: border-box;
+      font-size: 1rem;
+    }
+    button {
+      background: var(--primary);
+      color: white;
+      cursor: pointer;
+      font-weight: 600;
+      border: none;
+    }
+    button:disabled { background: #ccc; cursor: not-allowed; }
+    button.secondary { background: #757575; }
+    button.success { background: var(--success); }
+
+    #loginError {
+      color: var(--danger);
+      font-size: 0.9rem;
+      display: none;
+      margin-top: 8px;
+    }
+
+    .saldo-card { text-align: center; padding: 24px; }
+    .saldo-label { font-size: 0.9rem; color: #666; margin-bottom: 8px; }
+    .saldo-value { font-size: 2.5rem; font-weight: 700; color: var(--primary); }
+    .user-info { font-size: 0.85rem; color: #666; margin-top: 8px; }
+
+    .transaccion {
+      display: flex;
+      justify-content: space-between;
+      padding: 12px 0;
+      border-bottom: 1px solid #eee;
+    }
+    .transaccion:last-child { border-bottom: none; }
+    .t-info { flex: 1; }
+    .t-categoria { font-weight: 500; }
+    .t-fecha { font-size: 0.8rem; color: #666; }
+    .t-monto { font-weight: 600; min-width: 80px; text-align: right; }
+    .ingreso { color: var(--success); }
+    .egreso { color: var(--danger); }
+
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    .sync-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px;
+      background: #f9f9f9;
+      border-radius: 6px;
+      margin-top: 16px;
+    }
+    .sync-status { font-size: 0.9rem; color: #666; }
+    .sync-status.pending { color: #ff9800; }
+    .sync-status.synced { color: var(--success); }
+
+    .loading { text-align: center; padding: 20px; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- LOGIN -->
+    <div id="loginView" class="card">
+      <h1>🔐 Sahara Finanzas</h1>
+      <input type="text" id="tokenInput" placeholder="Token (ej: admin-lp)" autocomplete="off">
+      <button onclick="login()">Ingresar</button>
+      <div id="loginError"></div>
+    </div>
+
+    <!-- DASHBOARD -->
+    <div id="dashboardView" class="hidden">
+      <div class="card saldo-card">
+        <div class="saldo-label">Saldo Actual</div>
+        <div class="saldo-value" id="saldoDisplay">$0.00</div>
+        <div class="user-info">
+          <span id="userName"></span> • <span id="userRol"></span>
+        </div>
+      </div>
+
+      <div class="card" id="actionsCard">
+        <button onclick="toggleForm()" id="btnNuevo">+ Nueva Transacción</button>
+        <button class="secondary" onclick="logout()">Cerrar Sesión</button>
+      </div>
+
+      <div id="transaccionForm" class="card hidden">
+        <h2>Nueva Transacción</h2>
+        <div class="form-row">
+          <select id="tipoSelect">
+            <option value="Ingreso">Ingreso</option>
+            <option value="Egreso">Egreso</option>
+          </select>
+          <select id="metodoSelect">
+            <option value="Efectivo">Efectivo</option>
+            <option value="Transferencia">Transferencia</option>
+            <option value="Tarjeta">Tarjeta</option>
+          </select>
+        </div>
+        <input type="text" id="categoriaInput" placeholder="Categoría">
+        <input type="number" id="montoInput" placeholder="Monto" step="0.01">
+        <input type="text" id="soporteInput" placeholder="Soporte URL (opcional)">
+        <button class="success" onclick="addTransaccion()">Guardar</button>
+        <button class="secondary" onclick="toggleForm()">Cancelar</button>
+      </div>
+
+      <div class="card">
+        <h2>Flujo de Caja</h2>
+        <div id="transaccionesList"><div class="loading">Cargando...</div></div>
+      </div>
+
+      <div class="sync-bar">
+        <div class="sync-status" id="syncStatus">📡 Sin sincronizar</div>
+        <button onclick="sync()" id="btnSync" style="width: auto; padding: 8px 16px; margin: 0;">
+          🔄 Sincronizar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ⚠️ REEMPLAZA ESTA URL CON LA DE TU APPS SCRIPT
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbywZKbqLncdTJEmMNaUCe21OT_86J2smlTqxe9CdgZAFk8dBTssP2hrOuQ1mk8ujjDb/exec';
+
+    let state = {
+      token: null,
+      user: null,
+      saldo: 0,
+      transacciones: [],
+      pendingSync: []
+    };
+
+    function loadState() {
+      const saved = localStorage.getItem('saharaState');
+      if (saved) {
+        try {
+          state = { ...state, ...JSON.parse(saved) };
+          state.transacciones = Array.isArray(state.transacciones) ? state.transacciones : [];
+          state.pendingSync = Array.isArray(state.pendingSync) ? state.pendingSync : [];
+          state.saldo = parseFloat(state.saldo) || 0;
+
+          if (state.token) {
+            showDashboard();
+            render();
+            sync();
+          }
+        } catch (e) {
+          console.error('Error cargando estado:', e);
+          state = { token: null, user: null, saldo: 0, transacciones: [], pendingSync: [] };
+        }
+      }
+    }
+
+    function saveState() {
+      localStorage.setItem('saharaState', JSON.stringify(state));
+    }
+
+    // LOGIN CON ENTER
+    document.addEventListener('DOMContentLoaded', () => {
+      const tokenInput = document.getElementById('tokenInput');
+      tokenInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          login();
+        }
+      });
+      loadState();
+    });
+
+    async function login() {
+      const token = document.getElementById('tokenInput').value.trim();
+      if (!token) return;
+
+      const errorEl = document.getElementById('loginError');
+      errorEl.style.display = 'none';
+
+      try {
+        const res = await fetch(`${SCRIPT_URL}?action=login&token=${token}`);
+        const data = await res.json();
+
+        if (data.error) {
+          errorEl.textContent = data.error;
+          errorEl.style.display = 'block';
+          return;
+        }
+
+        state.token = token;
+        state.user = data.user;
+        saveState();
+        showDashboard();
+        sync();
+
+      } catch (err) {
+        errorEl.textContent = 'Error de conexión: ' + err.message;
+        errorEl.style.display = 'block';
+      }
+    }
+
+    function logout() {
+      state = { token: null, user: null, saldo: 0, transacciones: [], pendingSync: [] };
+      saveState();
+      document.getElementById('loginView').classList.remove('hidden');
+      document.getElementById('dashboardView').classList.add('hidden');
+      document.getElementById('tokenInput').value = '';
+    }
+
+    function showDashboard() {
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('dashboardView').classList.remove('hidden');
+      document.getElementById('userName').textContent = state.user?.nombre || '';
+      document.getElementById('userRol').textContent = state.user?.rol || '';
+
+      if (state.user?.rol === 'GUEST') {
+        document.getElementById('btnNuevo').style.display = 'none';
+        document.getElementById('transaccionForm').classList.add('hidden');
+      }
+    }
+
+    function render() {
+      const saldoNum = parseFloat(state.saldo) || 0;
+      document.getElementById('saldoDisplay').textContent = `$${saldoNum.toFixed(2)}`;
+
+      const list = document.getElementById('transaccionesList');
+      const transacciones = Array.isArray(state.transacciones) ? state.transacciones : [];
+
+      if (transacciones.length === 0) {
+        list.innerHTML = '<div class="loading">Sin transacciones</div>';
+        return;
+      }
+
+      list.innerHTML = transacciones.slice(0, 20).map(t => {
+        const monto = parseFloat(t.Monto) || 0;
+        let fechaStr = 'Fecha inválida';
+        try {
+          fechaStr = new Date(t.Fecha).toLocaleDateString('es-ES', {
+            day: '2-digit', month: '2-digit', year: 'numeric'
+          });
+        } catch (e) {
+          fechaStr = String(t.Fecha).slice(0, 10);
+        }
+
+        const montoClass = t.Tipo === 'Ingreso' ? 'ingreso' : 'egreso';
+        const signo = t.Tipo === 'Ingreso' ? '+' : '-';
+
+        return `
+          <div class="transaccion">
+            <div class="t-info">
+              <div class="t-categoria">${t.Categoria || 'Sin categoría'}</div>
+              <div class="t-fecha">${fechaStr} • ${t.Metodo || ''}</div>
+            </div>
+            <div class="t-monto ${montoClass}">
+              ${signo}$${monto.toFixed(2)}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      updateSyncStatus();
+    }
+
+    function updateSyncStatus() {
+      const status = document.getElementById('syncStatus');
+      const pending = Array.isArray(state.pendingSync) ? state.pendingSync.length : 0;
+      if (pending > 0) {
+        status.textContent = `⏳ ${pending} pendiente(s)`;
+        status.className = 'sync-status pending';
+      } else {
+        status.textContent = '✅ Sincronizado';
+        status.className = 'sync-status synced';
+      }
+    }
+
+    function toggleForm() {
+      document.getElementById('transaccionForm').classList.toggle('hidden');
+    }
+
+    function addTransaccion() {
+      const tipo = document.getElementById('tipoSelect').value;
+      const categoria = document.getElementById('categoriaInput').value.trim();
+      const monto = parseFloat(document.getElementById('montoInput').value);
+      const metodo = document.getElementById('metodoSelect').value;
+      const soporte = document.getElementById('soporteInput').value.trim();
+
+      if (!categoria || isNaN(monto)) {
+        alert('Completa categoría y monto válido');
+        return;
+      }
+
+      const transaccion = { tipo, categoria, monto, metodo, soporte };
+
+      state.pendingSync.push(transaccion);
+      state.saldo = tipo === 'Ingreso' ? state.saldo + monto : state.saldo - monto;
+      state.transacciones.unshift({
+        Fecha: new Date().toISOString(),
+        Tipo: tipo,
+        Categoria: categoria,
+        Monto: monto,
+        Metodo: metodo
+      });
+
+      saveState();
+      render();
+      toggleForm();
+
+      document.getElementById('categoriaInput').value = '';
+      document.getElementById('montoInput').value = '';
+      document.getElementById('soporteInput').value = '';
+    }
+
+    async function sync() {
+      const btn = document.getElementById('btnSync');
+      btn.disabled = true;
+      btn.textContent = '🔄...';
+
+      try {
+        const pending = Array.isArray(state.pendingSync) ? state.pendingSync : [];
+
+        for (let t of pending) {
+          const res = await fetch(SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'addTransaccion',
+              token: state.token,
+               t  // ✅ CLAVE CORRECTA: 'data'
+            })
+          });
+
+          if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
+          const result = await res.json();
+          if (result.error) throw new Error(result.error);
+        }
+
+        state.pendingSync = [];
+
+        const res = await fetch(`${SCRIPT_URL}?action=getTransacciones&token=${state.token}`);
+        if (!res.ok) throw new Error('Error al conectar con servidor');
+
+        const serverData = await res.json();
+        if (!serverData.success) throw new Error(serverData.error || 'Respuesta inválida');
+
+        state.transacciones = Array.isArray(serverData.transacciones) ? serverData.transacciones : [];
+        state.saldo = parseFloat(serverData.saldo) || 0;
+
+        saveState();
+        render();
+
+      } catch (err) {
+        alert('Error de sincronización: ' + err.message);
+        console.error('Sync error:', err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔄 Sincronizar';
+      }
+    }
+  </script>
+</body>
+</html>
